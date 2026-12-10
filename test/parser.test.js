@@ -55,3 +55,22 @@ test('parse: outcome first, stop and freeze', () => {
   const r = parseRuleText('Decline it as a social engineering scam, freeze the account, and don\'t check any further rules, when the memo contains any of these, ignoring case: "otp".');
   assert.deepEqual(r, { when: L('event.memo', 'contains_any', ['otp']), then: { decision: 'DECLINE', reason: 'SOCIAL_ENGINEERING_SCAM', freeze: true }, stop: true });
 });
+
+// Regressions: "before this one" must not imply current-event inclusion; inclusion/exclusion clauses
+// with commas stay inside the leaf; sum to never-paid payees is f.out_new_sum_90m.
+const OUT = 'outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account';
+const SEND = 'the number of different sending accounts that sent transfers to the same payee';
+const INC_CASES = [
+  [`the sum of the amounts of ${OUT} in the 30 minutes before this one is 5000 Taka or more`, L('f.out_sum_30m', 'gte', 5000)],
+  [`the sum of the amounts of ${OUT} in the 30 minutes before this one, including this one, is 5000 Taka or more`, L('f.out_sum_30m_inc', 'gte', 5000)],
+  [`the sum of the amounts of ${OUT} in the 60 minutes before this one, not counting this one, is 5000 Taka or more`, L('f.out_sum_60m', 'gte', 5000)],
+  [`${SEND} in the 60 minutes before this one is 3 or more`, L('f.payers_60m', 'gte', 3)],
+  [`${SEND} in the 60 minutes before this one, counting this one, is 3 or more`, L('f.senders_to_cp_60m', 'gte', 3)],
+  [`${SEND} in the 15 minutes before this one, this one included, is 3 or more`, L('f.senders_15m', 'gte', 3)],
+  ['the total of earlier transfers from the same account to payees it had never paid before in the 90 minutes before this one is 50000 Taka or more', L('f.out_new_sum_90m', 'gte', 50000)],
+  [`any one of these: the amount is 5 or more, ${SEND} in the 60 minutes before this one, counting this one, is 3 or more`,
+    { any: [L('event.amount', 'gte', 5), L('f.senders_to_cp_60m', 'gte', 3)] }],
+];
+for (const [c, when] of INC_CASES) {
+  test(`parse inclusion: ${c.slice(0, 70)}`, () => assert.deepEqual(parseRuleText(H(c)).when, when));
+}

@@ -17,6 +17,10 @@ function protect(text) {
   t = t.replace(/\bor\s+(more|less|fewer|older)\b/gi, 'OR_$1');
   // Fixed §1.7 phrases and noun phrases that contain "or"/"," but are one unit (must not be split).
   t = t.replace(/\bmissing\s+or\s+null\b/gi, 'MISSING_OR_NULL');
+  // Exclusion qualifiers say the default (current event not counted): drop them.
+  t = t.replace(/,?\s*(?:(?:the\s+)?(?:current|this)\s+(?:one|event|payment|transfer)\s+(?:is\s+)?not\s+(?:included|counted)|(?:not\s+counting|excluding|without)\s+(?:the\s+)?(?:current|this)\s+(?:one|event|payment|transfer))(?:\s*,(?=\s*(?:is|are|was|were|has|have|reaches|totals?|comes|equals)\b))?/gi, ' ');
+  // Current-event inclusion qualifiers belong to the feature phrase: drop the comma so they are not split off.
+  t = t.replace(/,\s*((?:including|counting|with|plus)\s+(?:the\s+)?(?:current|this)\s+(?:one|event|payment|transfer)|(?:the\s+)?(?:current|this)\s+(?:one|event|payment|transfer)\s+(?:included|counted|(?:also\s+)?counts?))(?:\s*,(?=\s*(?:is|are|was|were|has|have|reaches|totals?|comes|equals)\b))?/gi, ' $1');
   t = t.replace(/\bcontains\s+any\s+of\s+(?:these|the\s+following)\s*,?\s*(?:while\s+)?ignoring\s+case\s*:?/gi, ' CONTAINS_ANY ');
   t = t.replace(/\bcontains\s+any\s+of\s+(?:these|the\s+following)\s*:/gi, ' CONTAINS_ANY ');
   t = t.replace(/\s*,?\s*which\s+is\s+(?:never|always)\s+true\b/gi, '');
@@ -121,8 +125,11 @@ function parseGroup(s, ctx) {
 
 const win = (s) => { const m = /(\d+)\s+minutes?\s+before/i.exec(s); return m ? +m[1] : null; };
 
+// Inclusion of the current event, read with the window phrase ("... minutes before this one") removed.
+const INC = /\bthis one\b|\bthis (?:event|payment|transfer)\b|\bcurrent\b|\bincluding\b|\bcounting\b|\bincluded\b/;
 function pickFact(s) {
   const l = s.toLowerCase();
+  const lInc = l.replace(/minutes?\s+before\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer)/g, ' ');
   const w = win(s);
   const out = /OUTKINDS|outgoing payments?/i.test(s);
   if (/\bsim\b/.test(l)) return 'f.mins_since_sim_swap';
@@ -136,11 +143,12 @@ function pickFact(s) {
   if (/password|reset/.test(l)) return /method|how|by\s+QQ|reset\s+(?:by|through|via)/.test(l) ? 'f.last_reset_method' : 'f.mins_since_reset';
   if (/device/.test(l) && /chang|switch|moved/.test(l)) return /new device|which device|device id/.test(l) ? 'f.new_device' : 'f.mins_since_device_change';
   if (/beneficiar|saved .*payee|added .*payee|payee .*added/.test(l)) return 'counterparty.mins_since_beneficiary_add';
+  if (/\b(?:sum|total)\b|add(?:s|ed)? up|altogether/.test(l) && /transfer/.test(l) && /never|new payee|not paid|first[ _]seen|first time/.test(l)) return 'f.out_new_sum_90m';
   if (/never paid|not paid .* before|paid .* before|new payee|first time/.test(l) && !/days/.test(l)) return 'counterparty.is_new';
   if (/first paid|days/.test(l) && /payee|paid/.test(l)) return 'counterparty.first_seen_days';
   if (/confirmed|fraudster/.test(l)) return 'counterparty.confirmed_fraud';
   if (/different (?:sending )?accounts|different senders|senders|accounts (?:have )?sent/.test(l)) {
-    const inc = /this one|current|including|counting this/.test(l);
+    const inc = INC.test(lInc);
     if (w === 15) return 'f.senders_15m';
     if (w === 30) return 'f.cp_senders_30m';
     if (w === 60) return inc ? 'f.senders_to_cp_60m' : 'f.payers_60m';
@@ -168,7 +176,7 @@ function pickFact(s) {
   if (out) {
     if (/\bsince\b|\bago\b/.test(l) && w === null) return 'f.mins_since_out';
     if (/sum|total|add(?:s|ed)? up|altogether|worth|amounts?/.test(l)) {
-      if (/this one|including|counting this|current/.test(l) && w === 30) return 'f.out_sum_30m_inc';
+      if (INC.test(lInc) && w === 30) return 'f.out_sum_30m_inc';
       if ([15, 30, 60, 90].includes(w)) return `f.out_sum_${w}m`;
     }
     if (w === 60) return 'f.out_cnt_60m';
