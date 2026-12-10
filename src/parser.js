@@ -224,7 +224,7 @@ function pickFact(s) {
   if (/\bdevice\b/.test(l)) return 'event.device_id';
   // A country is never a city or district: only merchant / remittance countries exist (RL §2).
   if (/countr/.test(l) && !/remittance/.test(l)) return null;
-  if (/\bcity\b|district|\bgeo\b|place|location|made from|made in/.test(l)) return 'event.geo';
+  if (/\bcity\b|district|\btown\b|\bgeo\b|place|location|made from|made in/.test(l)) return 'event.geo';
   if (/amount|taka/.test(l)) return 'event.amount';
   if (/type of event|event type|kind of event/.test(l)) return 'event.type';
   return null;
@@ -274,6 +274,11 @@ function parseLeaf(raw, ctx) {
     let vals = listM ? ctx.lists[+listM[1]] : [...s.matchAll(/QQ(\d+)QQ/g)].map((x) => ctx.q[+x[1]]);
     if (!vals.length) vals = [...s.slice(m.index).matchAll(/-?\d+/g)].map((x) => +x[0]);
     if (!vals.length && ENUM_FACTS.has(fact) && enumValue(fact, s)) { /* plain-word enum, e.g. "one of the elderly customers" */ } else return { fact, op: m[1].toLowerCase() === 'one' ? 'in' : 'not_in', value: vals };
+  }
+  // A protected list with "one of" / "none of" but no leading "is" ("made in one of these: ...") is still in / not_in.
+  if ((m = /\b(one|none)\s+of\b(?:\s+these)?\s*:?\s*(?:LL\d+LL|QQ\d+QQ)/i.exec(s))) {
+    const vals = listM ? ctx.lists[+listM[1]] : [...s.matchAll(/QQ(\d+)QQ/g)].map((x) => ctx.q[+x[1]]);
+    return { fact, op: m[1].toLowerCase() === 'one' ? 'in' : 'not_in', value: vals };
   }
   // remove window phrase so its number is not taken as the threshold
   let sNoWin = s.replace(/\bin\s+the\s+(?:last\s+)?\d+\s+minutes?\s+before\s+(?:this|the\s+current)\s+(?:one|event|payment)?/gi, ' ')

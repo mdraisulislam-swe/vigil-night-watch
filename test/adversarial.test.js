@@ -1,0 +1,110 @@
+// Adversarial wording for the deterministic parser (RL §1.7). Spec-allowed phrasings are asserted;
+// wordings §1.7 rules out ("over", "below", "50k", ...) are recorded as out of scope and only checked not to throw.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseRuleText as P } from '../src/parser.js';
+const L=(fact,op,value)=>({fact,op,value}); const OUT='(transfers, MFS cash-outs, card payments or bill payments)';
+const H=(c)=>`If ${c}, hold it for the analysts as mule activity, and keep checking the rest.`;
+const C = [
+['A01','cmp','the amount is 50000 Taka or more',L('event.amount','gte',50000)],
+['A02','cmp','the amount is at least 50000 Taka',L('event.amount','gte',50000)],
+['A03','cmp','the amount is 500 Taka or less',L('event.amount','lte',500)],
+['A04','cmp','the amount is no more than 500 Taka',L('event.amount','lte',500)],
+['A05','cmp','the amount is more than 500 Taka',L('event.amount','gt',500)],
+['A06','cmp','the amount is less than 500 Taka',L('event.amount','lt',500)],
+['A07','cmp',"the customer's account was opened less than 30 days ago",L('event.customer.account_age_days','lt',30)],
+['A08','cmp',"the customer's account age in days is less than the number 30",L('event.customer.account_age_days','lt',30)],
+['A09','cmp','the amount is something other than 5000',L('event.amount','neq',5000)],
+['A10','cmp','the amount is not equal to 5000 Taka',L('event.amount','neq',5000)],
+['A11','cmp','the amount is -5 or more',L('event.amount','gte',-5)],
+['A12','cmp','the account balance is less than 1000 Taka',L('account.balance','lt',1000)],
+['O01','oos','the amount is above 50000 Taka','OOS'],
+['O02','oos','the amount is below 500 Taka','OOS'],
+['O03','oos','the amount is under 500 Taka','OOS'],
+['O04','oos','the amount is over 50000 Taka','OOS'],
+['O05','oos','the amount is greater than 500 Taka','OOS'],
+['O06','oos','the amount is between 100 and 500 Taka','OOS'],
+['O07','oos',"the customer's account is younger than 30 days",'OOS'],
+['O08','oos','the amount is 50,000 Taka or more','OOS'],
+['O09','oos','the amount is 50k Taka or more','OOS'],
+['O10','oos','the amount is up to 500 Taka','OOS'],
+['N01','neg','it is not the case that the payee is new',{not:L('counterparty.is_new','eq',true)}],
+['N02','neg','it is not the case that both the amount is 100 Taka or more and it is sent by NPSB',{not:{all:[L('event.amount','gte',100),L('event.rail','eq','NPSB')]}}],
+['N03','neg','the rail is something other than RTGS',L('event.rail','neq','RTGS')],
+['N04','neg','the memo is missing or null',L('event.memo','is_missing',null)],
+['N05','neg',"the merchant's country is none of these: \"BD\"",L('event.merchant.country','not_in',['BD'])],
+['N06','neg','the payee has been confirmed as a fraudster',L('counterparty.confirmed_fraud','eq',true)],
+['N07','neg','the payee is a confirmed fraud account is false',L('counterparty.confirmed_fraud','eq',false)],
+['N08','neg','the merchant category is not equal to "GROCERY"',L('event.merchant.category','neq','GROCERY')],
+['T01','time',"the customer's SIM was swapped 60 minutes ago or less",L('f.mins_since_sim_swap','lte',60)],
+['T02','time',"the customer's latest SIM swap was 60 minutes ago or less",L('f.mins_since_sim_swap','lte',60)],
+['T03','time',`the account has sent 3 or more outgoing payments ${OUT} in the 10 minutes before this one`,L('f.out_count_10m','gte',3)],
+['T04','time',`the account made at least 3 outgoing payments ${OUT} in the 60 minutes before this one`,L('f.out_cnt_60m','gte',3)],
+['T05','time',`the total amount of outgoing payments ${OUT} from this account in the 30 minutes before this one is 100000 Taka or more`,L('f.out_sum_30m','gte',100000)],
+['T06','time',`the total amount of outgoing payments ${OUT} from this account in the 30 minutes before this one, including this one, is 100000 Taka or more`,L('f.out_sum_30m_inc','gte',100000)],
+['T07','time','the customer has failed to log in 2 or more times in the 45 minutes before this event',L('f.failed_logins_45m','gte',2)],
+['T08','time','there were 3 or more failed logins in the 20 minutes before this one',L('f.failed_logins_20m','gte',3)],
+['T09','time','the hour of the day in Dhaka is less than 5',L('txn.hour','lt',5)],
+['T10','time',"the amount is 300 percent or more of the customer's average monthly outgoing payments",L('txn.amount_pct_of_monthly_avg','gte',300)],
+['T11','time','the payee was first seen 0 days ago',L('counterparty.first_seen_days','eq',0)],
+['T12','time',"the customer's password was reset 30 minutes ago or less",L('f.mins_since_reset','lte',30)],
+['T13','time',"the customer's device was changed 15 minutes ago or less",L('f.mins_since_device_change','lte',15)],
+['T14','time','the payee was added as a beneficiary 10 minutes ago or less',L('counterparty.mins_since_beneficiary_add','lte',10)],
+['T15','time','the customer was last active 180 days or more before tonight',L('event.customer.last_active_days','gte',180)],
+['T16','time','the number of different accounts that sent money to this payee in the 60 minutes before this one is 5 or more',L('f.payers_60m','gte',5)],
+['T17','time','the largest card payment in the 30 minutes before this one is 10000 Taka or more',L('f.card_max_30m','gte',10000)],
+['G01','geo',"the event city or district is the customer's usual city or district",L('txn.geo_is_home','eq',true)],
+['G02','geo',"it is not the case that the payment is made from the customer's home city or district",{not:L('txn.geo_is_home','eq',true)}],
+['G03','geo','the city or district of the event is "Dhaka"',L('event.geo','eq','Dhaka')],
+['G04','geo',"the customer's home city or district is \"Sylhet\"",L('event.customer.home_geo','eq','Sylhet')],
+['G05','geo','the cash-out is made in one of these: "Khulna", "Barishal"',L('event.geo','in',['Khulna','Barishal'])],
+['G06','geo','the remittance came from "AE"',L('event.source_country','eq','AE')],
+['G07','geo',"the merchant's country is \"BD\"",L('event.merchant.country','eq','BD')],
+['G08','geo','the payee\'s bank is "City Bank"',L('event.counterparty.bank','eq','City Bank')],
+['G09','geo','the event town is "Rajshahi"',L('event.geo','eq','Rajshahi')],
+['S01','struct','either the amount is 50000 Taka or more or the payee is new',{any:[L('event.amount','gte',50000),L('counterparty.is_new','eq',true)]}],
+['S02','struct','both the amount is 50000 Taka or more and the payee is new',{all:[L('event.amount','gte',50000),L('counterparty.is_new','eq',true)]}],
+['S03','struct','all of these: the amount is 50000 Taka or more, the payee is new, and it is sent by NPSB',{all:[L('event.amount','gte',50000),L('counterparty.is_new','eq',true),L('event.rail','eq','NPSB')]}],
+['S04','struct','any one of these: the amount is 50000 Taka or more, the payee is new, or it is sent by RTGS',{any:[L('event.amount','gte',50000),L('counterparty.is_new','eq',true),L('event.rail','eq','RTGS')]}],
+['S05','struct','the customer is aged 60 or more',L('event.customer.age_band','eq','60+')],
+['S06','struct','the customer is aged 26 to 35',L('event.customer.age_band','eq','26-35')],
+['S07','struct','the customer is in the elderly segment',L('event.customer.segment','eq','ELDERLY')],
+['S08','struct','the card was used online',L('event.entry_mode','eq','ONLINE')],
+['S09','struct','the memo contains any of these, ignoring case: "gift", "উপহার"',L('event.memo','contains_any',['gift','উপহার'])],
+['S10','struct','the biller category is one of these: "ELECTRICITY", "GAS"',L('event.biller_category','in',['ELECTRICITY','GAS'])],
+['S11','struct','the rail is one of these: "NPSB", "RTGS"',L('event.rail','in',['NPSB','RTGS'])],
+['S12','struct','the customer\'s segment is none of these: "STUDENT"',L('event.customer.segment','not_in',['STUDENT'])],
+['X01','ambig','the amount is large','MISSING'],
+['X02','ambig','the customer seems nervous','MISSING'],
+];
+C.push(['G05b','geo','the payment was made in one of these: "Khulna", "Barishal"',L('event.geo','in',['Khulna','Barishal'])],
+['G05c','geo','the event city or district is one of these: "Khulna", "Barishal"',L('event.geo','in',['Khulna','Barishal'])],
+['G05d','geo','the cash-out is made in none of these: "Khulna"',L('event.geo','not_in',['Khulna'])],
+['B01','val','the amount is one of 100, 200 or 500',L('event.amount','in',[100,200,500])],
+['B02','val','the customer is aged 18 to 25',L('event.customer.age_band','eq','18-25')],
+['B03','val','it is sent by RTGS',L('event.rail','eq','RTGS')],
+['B04','val','the password was last reset by "SMS_OTP"',L('f.last_reset_method','eq','SMS_OTP')],
+['B05','val','the agent is "AG-7"',L('event.agent_id','eq','AG-7')],
+['B06','val','the salary was paid by "ACME"',L('event.source','eq','ACME')],
+['B07','val','the card used is "CARD-1"',L('event.card_id','eq','CARD-1')],
+['B08','val','the device is "D-9"',L('event.device_id','eq','D-9')],
+['B09','val','the number of card payments with the same card in the 5 minutes before this one is 3 or more',L('f.card_cnt_5m','gte',3)],
+['B10','val','the merchant sells "GROCERY"',L('event.merchant.category','eq','GROCERY')],
+['B11','val','the account has sent 2 or more outgoing payments (a transfer, MFS cash-out, card payment or bill payment) in the 15 minutes before this one',L('f.out_count_15m','gte',2)],
+['B12','val','the memo of the latest transfer is "rent"',L('f.last_memo','eq','rent')],
+['B13','val','the customer has made a successful login 5 minutes ago or less',L('f.mins_since_login','lte',5)]);
+const full=[
+['F01','outcome-first','Hold it for the analysts as mule activity, and keep checking the rest, if the amount is 50000 Taka or more.',L('event.amount','gte',50000)],
+['F02','when','When the amount is at least 50000 Taka, hold it for the analysts as mule activity, and keep checking the rest.',L('event.amount','gte',50000)],
+['F03','three things','If three things are true: the amount is 50000 Taka or more, the payee is new, and it is sent by NPSB, hold it for the analysts as mule activity, and keep checking the rest.',{all:[L('event.amount','gte',50000),L('counterparty.is_new','eq',true),L('event.rail','eq','NPSB')]}],
+['F04','once','Decline it as card testing when the amount is 10 Taka or less. Once that matches, don\'t check any further rules.',L('event.amount','lte',10)],
+];
+for (const [id, , c, exp] of C) {
+  test(`adversarial ${id}: ${c}`, () => {
+    const got = P(H(c)).when;
+    if (exp === 'OOS') return;
+    if (exp === 'MISSING') return assert.ok(got.fact.startsWith('undefined.') || got.value === true);
+    assert.deepEqual(got, exp);
+  });
+}
+for (const [id, , t, exp] of full) test(`adversarial ${id}`, () => assert.deepEqual(P(t).when, exp));
