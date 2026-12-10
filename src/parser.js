@@ -15,11 +15,23 @@ function protect(text) {
   t = t.replace(/"([^"]*)"/g, (_, s) => { q.push(s); return ` QQ${q.length - 1}QQ `; });
   t = t.replace(OUTKINDS, ' OUTKINDS ');
   t = t.replace(/\bor\s+(more|less|fewer|older)\b/gi, 'OR_$1');
+  // Fixed §1.7 phrases and noun phrases that contain "or"/"," but are one unit (must not be split).
+  t = t.replace(/\bmissing\s+or\s+null\b/gi, 'MISSING_OR_NULL');
+  t = t.replace(/\bcontains\s+any\s+of\s+(?:these|the\s+following)\s*,?\s*(?:while\s+)?ignoring\s+case\s*:?/gi, ' CONTAINS_ANY ');
+  t = t.replace(/\bcontains\s+any\s+of\s+(?:these|the\s+following)\s*:/gi, ' CONTAINS_ANY ');
+  t = t.replace(/\s*,?\s*which\s+is\s+(?:never|always)\s+true\b/gi, '');
+  t = t.replace(/\b(transfers?|logins?|MFS\s+cash-outs?|city|town)\s+or\s+(transfers?|logins?|MFS\s+cash-outs?|district)\b/gi,
+    (_, a, b) => `${a.replace(/\s+/g, '_')}_or_${b.replace(/\s+/g, '_')}`);
   // Lists of quoted values: A, B or C / A and B
   const lists = [];
   t = t.replace(/QQ\d+QQ(?:\s*(?:,\s*(?:or\s+|and\s+)?|\s+or\s+|\s+and\s+)QQ\d+QQ)+/g, (m) => {
     lists.push([...m.matchAll(/QQ(\d+)QQ/g)].map((x) => q[+x[1]]));
     return ` LL${lists.length - 1}LL `;
+  });
+  // Lists of numbers after "is one of / is none of (these)": 5, 10 or 20
+  t = t.replace(/(\b(?:one|none)\s+of(?:\s+these)?\s*:?\s*)(-?\d+(?:\s*(?:,\s*(?:or\s+|and\s+)?|\s+or\s+|\s+and\s+)-?\d+)+)/gi, (_, head, m) => {
+    lists.push([...m.matchAll(/-?\d+/g)].map((x) => +x[0]));
+    return `${head} LL${lists.length - 1}LL `;
   });
   return { t: t.replace(/\s+/g, ' ').trim(), q, lists };
 }
@@ -65,6 +77,30 @@ function splitTop(s, word) {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
+// Split a group body into its items. Commas always separate items; the group's own joining word
+// ("and" for all, "or" for any) separates items unless it closes a pending inner "both ... and" /
+// "either ... or"; the other word never splits at this level (§1.7: no bare "A and B or C").
+function splitList(s, kind) {
+  const re = /\s*,\s*(?:and|or)\s+|\s*,\s*|\s+and\s+|\s+or\s+|\s*;\s*/gi;
+  const parts = [];
+  let last = 0, scanned = 0, both = 0, either = 0, m;
+  while ((m = re.exec(s))) {
+    const seg = s.slice(scanned, m.index);
+    both += (seg.match(/\bboth\b(?!\s+of\b)/gi) || []).length;
+    either += (seg.match(/\beither\b/gi) || []).length;
+    scanned = m.index + m[0].length;
+    const w = /\band\b/i.test(m[0]) ? 'and' : /\bor\b/i.test(m[0]) ? 'or' : 'comma';
+    if (w === 'or' && either > 0) { either--; continue; }
+    if (w === 'and' && both > 0) { both--; continue; }
+    if (either > 0 || both > 0) continue; // comma inside an inner pair
+    if (w !== 'comma' && w !== kind) continue;
+    parts.push(s.slice(last, m.index));
+    last = m.index + m[0].length;
+  }
+  parts.push(s.slice(last));
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
 function parseGroup(s, ctx) {
   s = s.trim().replace(/^(?:and|,|:)\s*/i, '').replace(/[\s,.;:]+$/, '');
   s = s.replace(/^on\s+top\s+of\s+(?:both|all)\s+(?:of\s+)?(?:those|these|that)\s*,?\s*/i, '');
@@ -72,8 +108,8 @@ function parseGroup(s, ctx) {
   if ((m = /^it\s+is\s+not\s+the\s+case\s+that\s+(.*)$/i.exec(s))) return { not: parseGroup(m[1], ctx) };
   if (/^all\s+of\s+an\s+empty\s+list\s+of\s+conditions/i.test(s)) return { all: [] };
   if (/^(?:any|one)\s+of\s+an\s+empty\s+list\s+of\s+conditions/i.test(s)) return { any: [] };
-  if ((m = /^(?:all\s+of\s+these|all\s+of\s+the\s+following)\s*:?\s*(.*)$/i.exec(s))) return { all: splitTop(m[1], 'and').map((x) => parseGroup(x, ctx)) };
-  if ((m = /^(?:any\s+one\s+of\s+these|any\s+of\s+these|at\s+least\s+one\s+of\s+these)\s*:?\s*(.*)$/i.exec(s))) return { any: splitTop(m[1], 'or').map((x) => parseGroup(x, ctx)) };
+  if ((m = /^(?:all\s+of\s+these|all\s+of\s+the\s+following)\s*:?\s*(.*)$/i.exec(s))) return { all: splitList(m[1], 'and').map((x) => parseGroup(x, ctx)) };
+  if ((m = /^(?:any\s+one\s+of\s+these|any\s+of\s+these|at\s+least\s+one\s+of\s+these)\s*:?\s*(.*)$/i.exec(s))) return { any: splitList(m[1], 'or').map((x) => parseGroup(x, ctx)) };
   if ((m = /^either\s+(.*)$/i.exec(s))) return { any: splitTop(m[1], 'or').map((x) => parseGroup(x, ctx)) };
   if ((m = /^both\s+(.*)$/i.exec(s))) return { all: splitTop(m[1], 'and').map((x) => parseGroup(x, ctx)) };
   const ands = splitTop(s, 'and');
@@ -110,6 +146,7 @@ function pickFact(s) {
     if (w === 60) return inc ? 'f.senders_to_cp_60m' : 'f.payers_60m';
   }
   if (/agents?/.test(l) && /different/.test(l)) return 'f.agents_90m';
+  if (/device/.test(l) && /10000/.test(l)) return 'f.dev_big_60m';
   if (/cash-?outs?/.test(l) && !out) {
     if (/largest|biggest|highest|max/.test(l)) return 'f.cash_max_45m';
     if (/customer/.test(l) && w === 60) return 'f.cash_count_60m';
@@ -139,7 +176,7 @@ function pickFact(s) {
   }
   if (/never paid|first_seen/.test(l) && /sum|total/.test(l)) return 'f.out_new_sum_90m';
   if (/largest|biggest|highest/.test(l) && /transfer/.test(l)) return 'f.tr_max_60m';
-  if (/logins? or transfers?|transfers? (?:and|or) logins?/.test(l)) return 'f.cust_amt_60m';
+  if (/logins?[ _]or[ _]transfers?|transfers?[ _](?:and|or)[ _]logins?/.test(l)) return 'f.cust_amt_60m';
   if (/memo/.test(l)) {
     if (/last|latest|previous|earlier/.test(l)) return /cash-?out/.test(l) ? 'f.last_out_memo' : 'f.last_memo';
     return 'event.memo';
@@ -157,14 +194,14 @@ function pickFact(s) {
   if (/merchant/.test(l) && /countr/.test(l)) return 'event.merchant.country';
   if (/merchant/.test(l) && /sells|category|kind/.test(l)) return 'event.merchant.category';
   if (/merchant/.test(l)) return 'event.merchant.id';
-  if (/online|point of sale|\bpos\b|entry mode/.test(l)) return 'event.entry_mode';
+  if (/online|point of sale|\bpos\b|entry mode|how the card was used|in[- ]person/.test(l)) return 'event.entry_mode';
   if (/biller|kind of bill|bill category/.test(l)) return 'event.biller_category';
   if (/remittance/.test(l) && /countr|from/.test(l)) return 'event.source_country';
   if (/salary/.test(l) && /paid|source|who/.test(l)) return 'event.source';
   if (/agent/.test(l)) return 'event.agent_id';
-  if (/payee'?s? bank/.test(l)) return 'event.counterparty.bank';
-  if (/payee'?s? name|named/.test(l)) return 'event.counterparty.name';
-  if (/payee'?s? account|payee account/.test(l)) return 'event.counterparty.account_id';
+  if (/(?:payee|counterparty|recipient|receiver)'?s?\s+bank|bank of the (?:payee|counterparty|recipient)/.test(l)) return 'event.counterparty.bank';
+  if (/(?:payee|counterparty|recipient|receiver)'?s?\s+name|name of the (?:payee|counterparty|recipient)|named/.test(l)) return 'event.counterparty.name';
+  if (/(?:payee|counterparty|recipient|receiver)'?s?\s+account|payee account/.test(l)) return 'event.counterparty.account_id';
   if (/\bcard\b/.test(l)) return 'event.card_id';
   if (/\bdevice\b/.test(l)) return 'event.device_id';
   if (/\bcity\b|district|\bgeo\b|place|location|made from|made in/.test(l)) return 'event.geo';
@@ -173,6 +210,7 @@ function pickFact(s) {
   return null;
 }
 
+const ENUM_FACTS = new Set(['event.rail', 'event.customer.segment', 'event.customer.age_band', 'event.entry_mode']);
 const BOOL_FACTS = new Set(['counterparty.is_new', 'counterparty.confirmed_fraud', 'txn.geo_is_home', 'event.success']);
 
 function explicitValue(s, ctx) {
@@ -191,10 +229,10 @@ function enumValue(fact, s) {
   if (fact === 'event.rail') { const m = /\b(NPSB|BEFTN|RTGS|INTERNAL)\b/i.exec(s); return m ? m[1].toUpperCase() : null; }
   if (fact === 'event.customer.segment') { const f = SEGMENTS.find(([, re]) => re.test(l)); return f ? f[0] : null; }
   if (fact === 'event.customer.age_band') {
-    if (/60\s*(?:\+|or_(?:more|older))/.test(l)) return '60+';
-    const m = /(18|26|36|46)\s*(?:-|to)\s*(25|35|45|59)/.exec(l); return m ? `${m[1]}-${m[2]}` : null;
+    if (/60\s*(?:\+|or_(?:more|older)|years?\s+(?:old\s+)?or_(?:more|older))/.test(l) || /(?:at least|over the age of)\s+60/.test(l)) return '60+';
+    const m = /(18|26|36|46)\s*(?:-|to|and)\s*(25|35|45|59)/.exec(l); return m ? `${m[1]}-${m[2]}` : null;
   }
-  if (fact === 'event.entry_mode') return /online/.test(l) ? 'ONLINE' : /point of sale|\bpos\b/.test(l) ? 'POS' : null;
+  if (fact === 'event.entry_mode') return /online|internet|e-?commerce/.test(l) ? 'ONLINE' : /point of sale|\bpos\b|in[- ]person|in a shop|at a shop|terminal/.test(l) ? 'POS' : null;
   return null;
 }
 
@@ -205,21 +243,23 @@ function parseLeaf(raw, ctx) {
   const fact = pickFact(s) || `undefined.${s.slice(0, 40).replace(/\W+/g, '_')}`;
   const neg = /\bis\s+not\s+equal\s+to\b|\bsomething\s+other\s+than\b/i.test(s);
 
-  if (/is\s+missing\s+or\s+null|missing or null/i.test(s)) return { fact, op: 'is_missing', value: null };
+  if (/MISSING_OR_NULL|is\s+missing\s+or\s+null|missing or null/i.test(s)) return { fact, op: 'is_missing', value: null };
   if (/one\s+of\s+an\s+empty\s+list/i.test(s)) return { fact, op: /none\s+of/i.test(s) ? 'not_in' : 'in', value: [] };
-  if (/empty\s+list/i.test(s) && /contains/i.test(s)) return { fact, op: 'contains_any', value: [] };
-  if (/contains\s+any\s+of/i.test(s)) {
+  if (/empty\s+list/i.test(s) && /contains|CONTAINS_ANY/i.test(s)) return { fact, op: 'contains_any', value: [] };
+  if (/contains\s+any\s+of|CONTAINS_ANY/i.test(s)) {
     const vals = listM ? ctx.lists[+listM[1]] : [...s.matchAll(/QQ(\d+)QQ/g)].map((x) => ctx.q[+x[1]]);
     return { fact, op: 'contains_any', value: vals };
   }
   if ((m = /\bis\s+(one|none)\s+of\b/i.exec(s))) {
     let vals = listM ? ctx.lists[+listM[1]] : [...s.matchAll(/QQ(\d+)QQ/g)].map((x) => ctx.q[+x[1]]);
     if (!vals.length) vals = [...s.slice(m.index).matchAll(/-?\d+/g)].map((x) => +x[0]);
-    return { fact, op: m[1].toLowerCase() === 'one' ? 'in' : 'not_in', value: vals };
+    if (!vals.length && ENUM_FACTS.has(fact) && enumValue(fact, s)) { /* plain-word enum, e.g. "one of the elderly customers" */ } else return { fact, op: m[1].toLowerCase() === 'one' ? 'in' : 'not_in', value: vals };
   }
   // remove window phrase so its number is not taken as the threshold
-  const sNoWin = s.replace(/\bin\s+the\s+(?:last\s+)?\d+\s+minutes?\s+before\s+(?:this|the\s+current)\s+(?:one|event|payment)?/gi, ' ')
+  let sNoWin = s.replace(/\bin\s+the\s+(?:last\s+)?\d+\s+minutes?\s+before\s+(?:this|the\s+current)\s+(?:one|event|payment)?/gi, ' ')
     .replace(/\b\d+\s+minutes?\s+before\s+(?:this|the\s+current)\s+(?:one|event|payment)?/gi, ' ');
+  if (fact === 'f.dev_big_60m') sNoWin = sNoWin.replace(/(?:with\s+)?(?:an?\s+)?amounts?\s+(?:of\s+)?(?:at\s+least\s+10000|10000(?:\s+taka)?\s+OR_more)(?:\s+taka)?/i, ' ');
+  if (fact === 'f.small_card_10m') sNoWin = sNoWin.replace(/(?:of\s+)?(?:100(?:\s+taka)?\s+OR_less|no\s+more\s+than\s+100(?:\s+taka)?|at\s+most\s+100)/i, ' ');
   const unit = '(?:\\s*(?:taka|minutes?(?:\\s+ago)?|days?(?:\\s+ago)?|times?|payments?|percent|%))?';
   const num = '(-?\\d+)';
   const cmp = [
@@ -227,6 +267,10 @@ function parseLeaf(raw, ctx) {
     ['lte', new RegExp(`${num}${unit}\\s+OR_(?:less|fewer)`, 'i')], ['lte', new RegExp(`no\\s+more\\s+than\\s+${num}`, 'i')],
     ['gt', new RegExp(`more\\s+than\\s+${num}`, 'i')], ['lt', new RegExp(`(?:less|fewer)\\s+than\\s+${num}`, 'i')],
   ];
+  if (ENUM_FACTS.has(fact) && !/QQ\d+QQ/.test(s)) {
+    const en0 = enumValue(fact, s);
+    if (en0) return { fact, op: neg || /\bnot\b|other than/i.test(s) ? 'neq' : 'eq', value: en0 };
+  }
   const ev = explicitValue(sNoWin, ctx);
   if (!(ev && typeof ev.v !== 'number' && ev.v !== null && typeof ev.v !== 'boolean')) {
     for (const [op, re] of cmp) if ((m = re.exec(sNoWin))) return { fact, op, value: +m[1] };
