@@ -71,12 +71,19 @@ const SEVERITY = { APPROVE: 0, HOLD: 1, DECLINE: 2 };
  * Change ONLY this function if the official semantics differ.
  * ===================================================================================
  */
-export function combine(matched, def) {
+// Alternative readings of Q1 (unresolved in the official text), kept for tests only.
+export const DECISION_POLICIES = {
+  strictest: (m) => m.reduce((d, r) => (SEVERITY[r.then.decision] > SEVERITY[d] ? r.then.decision : d), m[0].then.decision),
+  first: (m) => m[0].then.decision,
+  last: (m) => m[m.length - 1].then.decision,
+};
+export const DECISION_POLICY = 'strictest';   // the live assumption; change only here
+
+export function combine(matched, def, policy = DECISION_POLICY) {
   if (matched.length === 0) {
     return { decision: def.decision, reason_codes: [def.reason || 'NONE'] };
   }
-  let decision = matched[0].then.decision;
-  for (const r of matched) if (SEVERITY[r.then.decision] > SEVERITY[decision]) decision = r.then.decision;
+  const decision = DECISION_POLICIES[policy](matched);
   const reasons = [];
   for (const r of matched) if (r.then.reason !== 'NONE' && !reasons.includes(r.then.reason)) reasons.push(r.then.reason);
   return { decision, reason_codes: reasons.length ? reasons : ['NONE'] };

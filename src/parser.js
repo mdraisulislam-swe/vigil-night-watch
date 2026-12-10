@@ -130,6 +130,12 @@ const INC = /\bthis one\b|\bthis (?:event|payment|transfer)\b|\bcurrent\b|\bincl
 function pickFact(s) {
   const l = s.toLowerCase();
   const lInc = l.replace(/minutes?\s+before\s+(?:this|the\s+current)\s+(?:one|event|payment|transfer)/g, ' ');
+  // A memo of an earlier payment is a memo feature, never a count of payments.
+  if (/memo/.test(l) && /\b(?:last|latest|previous|earlier)\b/.test(l)) {
+    if (/cash-?out/.test(l)) return 'f.last_out_memo';
+    if (/transfer/.test(l) && !/outgoing|card|bill/.test(l)) return 'f.last_memo';
+    return null;
+  }
   const w = win(s);
   const out = /OUTKINDS|outgoing payments?/i.test(s);
   if (/\bsim\b/.test(l)) return 'f.mins_since_sim_swap';
@@ -144,7 +150,7 @@ function pickFact(s) {
   if (/device/.test(l) && /chang|switch|moved/.test(l)) return /new device|which device|device id/.test(l) ? 'f.new_device' : 'f.mins_since_device_change';
   if (/beneficiar|saved .*payee|added .*payee|payee .*added/.test(l)) return 'counterparty.mins_since_beneficiary_add';
   if (/\b(?:sum|total)\b|add(?:s|ed)? up|altogether/.test(l) && /transfer/.test(l) && /never|new payee|not paid|first[ _]seen|first time/.test(l)) return 'f.out_new_sum_90m';
-  if (/never paid|not paid .* before|paid .* before|new payee|first time/.test(l) && !/days/.test(l)) return 'counterparty.is_new';
+  if (/never (?:been )?paid|not (?:been )?paid(?: .*)? before|paid(?: .*)? before|new payee|payee (?:is|was) new|first time/.test(l) && !/days/.test(l)) return 'counterparty.is_new';
   if (/first paid|days/.test(l) && /payee|paid/.test(l)) return 'counterparty.first_seen_days';
   if (/confirmed|fraudster/.test(l)) return 'counterparty.confirmed_fraud';
   if (/different (?:sending )?accounts|different senders|senders|accounts (?:have )?sent/.test(l)) {
@@ -193,7 +199,11 @@ function pickFact(s) {
   if (/average monthly|monthly average/.test(l)) return 'event.customer.avg_monthly_out';
   if (/balance|could still spend|available/.test(l)) return 'account.balance';
   if (/\bhour\b|o'clock|clock/.test(l)) return 'txn.hour';
-  if (/home/.test(l) && /(city|district|geo|place|town|usual)/.test(l)) return /made|happen|from|in/.test(l) ? 'txn.geo_is_home' : 'event.customer.home_geo';
+  if (/home|usual/.test(l) && /(city|district|geo|place|town)/.test(l)) {
+    // "the event city or district is the customer's usual city or district" compares two places: txn.geo_is_home.
+    const places = (l.match(/city|district|geo\b|place|town/g) || []).length;
+    return (/home/.test(l) && /made|happen|from|in/.test(l)) || /\bevent\b|\bpayment\b|\btransfer\b|\bwhere\b|\bmade\b/.test(l) || places > 2 ? 'txn.geo_is_home' : 'event.customer.home_geo';
+  }
   if (/\brail\b|sent by|sent over|sent via|over (?:NPSB|BEFTN|RTGS)|internal/i.test(s)) return 'event.rail';
   if (/aged|age band|years old/.test(l)) return 'event.customer.age_band';
   if (/segment/.test(l) || SEGMENTS.some(([, re]) => re.test(l))) return 'event.customer.segment';
@@ -212,6 +222,8 @@ function pickFact(s) {
   if (/(?:payee|counterparty|recipient|receiver)'?s?\s+account|payee account/.test(l)) return 'event.counterparty.account_id';
   if (/\bcard\b/.test(l)) return 'event.card_id';
   if (/\bdevice\b/.test(l)) return 'event.device_id';
+  // A country is never a city or district: only merchant / remittance countries exist (RL §2).
+  if (/countr/.test(l) && !/remittance/.test(l)) return null;
   if (/\bcity\b|district|\bgeo\b|place|location|made from|made in/.test(l)) return 'event.geo';
   if (/amount|taka/.test(l)) return 'event.amount';
   if (/type of event|event type|kind of event/.test(l)) return 'event.type';
@@ -269,7 +281,7 @@ function parseLeaf(raw, ctx) {
   if (fact === 'f.dev_big_60m') sNoWin = sNoWin.replace(/(?:with\s+)?(?:an?\s+)?amounts?\s+(?:of\s+)?(?:at\s+least\s+10000|10000(?:\s+taka)?\s+OR_more)(?:\s+taka)?/i, ' ');
   if (fact === 'f.small_card_10m') sNoWin = sNoWin.replace(/(?:of\s+)?(?:100(?:\s+taka)?\s+OR_less|no\s+more\s+than\s+100(?:\s+taka)?|at\s+most\s+100)/i, ' ');
   const unit = '(?:\\s*(?:taka|minutes?(?:\\s+ago)?|days?(?:\\s+ago)?|times?|payments?|percent|%))?';
-  const num = '(-?\\d+)';
+  const num = '(?:the\\s+number\\s+)?(-?\\d+)';   // "less than the number 30" keeps its operator
   const cmp = [
     ['gte', new RegExp(`${num}${unit}\\s+OR_more`, 'i')], ['gte', new RegExp(`at\\s+least\\s+${num}`, 'i')],
     ['lte', new RegExp(`${num}${unit}\\s+OR_(?:less|fewer)`, 'i')], ['lte', new RegExp(`no\\s+more\\s+than\\s+${num}`, 'i')],
@@ -288,11 +300,13 @@ function parseLeaf(raw, ctx) {
   if (en) return { fact, op: neg || /\bnot\b|other than/i.test(s) ? 'neq' : 'eq', value: en };
   if (BOOL_FACTS.has(fact)) {
     let v = true;
-    if (fact === 'counterparty.is_new') v = !/\b(?:has|have|had)\s+(?:already\s+)?paid\b|\bnot\s+new\b|\bknown\b/i.test(s) || /never/i.test(s);
+    if (fact === 'counterparty.is_new') v = !/\b(?:has|have|had)\s+(?:already\s+)?(?:been\s+)?paid\b|\bnot\s+new\b|\bknown\b/i.test(s) || /never/i.test(s);
     else if (/\bnot\b|\bnever\b|\bisn't\b|\baway\b|\boutside\b|\bfailed\b/i.test(s)) v = false;
     return { fact, op: neg ? 'neq' : 'eq', value: v };
   }
   if ((m = /(?:is|equals?|exactly|of|to)\s+(-?\d+)/i.exec(sNoWin))) return { fact, op: neg ? 'neq' : 'eq', value: +m[1] };
+  // A lone number with no comparison word is equality ("first seen 0 days ago").
+  if (!fact.startsWith('undefined.') && (m = /(?:^|\s)(-?\d+)(?:\s|$)/.exec(sNoWin))) return { fact, op: neg ? 'neq' : 'eq', value: +m[1] };
   return { fact, op: 'eq', value: true };
 }
 
