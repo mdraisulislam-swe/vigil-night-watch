@@ -2,74 +2,63 @@
 
 **Spoken rules. Exact decisions.**
 
-VIGIL is a deterministic banking decision engine being developed for the BYTE CITY AI HACKATHON — NIGHT WATCH challenge.
+VIGIL is the real-time rule engine for the BYTE CITY AI Hackathon (RUET CSE Fest 2K27) Mission 01, *Night Watch*. It receives a night of banking events, puts them back in order, keeps every balance, hold and freeze right, turns the desk's English rules into exact rules, and returns the one correct decision for every event.
 
-Its purpose is to process the official banking event stream, evaluate the supplied rule language, maintain transaction state and return the exact decisions required by the challenge specification.
+## API
+- `GET /health` → `200 {"status":"ok"}`
+- `POST /decide` → one event in, one decision out. See [docs/API.md](docs/API.md).
 
-## Project status
+## How it works
+```
+POST /decide → parse (MALFORMED_JSON) → validate (400s, no state change) → session
+  → sequencer: duplicate? stored answer / in-flight promise / 409 PAYLOAD_MISMATCH
+               given-up seq? 409 STALE_SEQ   else buffer until its turn (gap_timeout_ms)
+  → process in seq order, one at a time per night:
+       SESSION_START / RULES_UPDATE → compile English rules (+ verify) → ACK | 422
+       money event → pipeline: credit | frozen | funds | rules + facts | hold capacity | freeze | apply
+       other → ACK (verdicts settle holds)
+```
+| Module | Job |
+|---|---|
+| `src/validate.js` | Field, type, enum and timestamp checks; official error codes |
+| `src/session.js` | Per-night state, ordered processing, gap timeout, duplicates and idempotency |
+| `src/ledger.js` | Money pipeline, holds, capacity per Dhaka hour, freezes, analyst verdicts |
+| `src/keywords.js`, `src/features.js` | The keyword table: every built-in fact and `f.*` feature |
+| `src/engine.js` | Strict, deterministic evaluator; `combine()` holds the one unverified assumption (Q1) |
+| `src/compile.js`, `src/parser.js`, `src/verify.js` | English → rule: optional LLM, deterministic parser fallback, deterministic verifier |
 
-The repository scaffold and initial engineering documentation are in place. Core API behavior is **not yet implemented**. Do not treat this repository as a working or deployed service until the acceptance tests pass.
+**Where AI is used.** AI only *translates* rule text into the structured rule language. It never decides a payment. With `LLM_API_KEY` set, an LLM (Anthropic or OpenAI) compiles each rule; the output must pass `verify.js`: known operators and shapes, numbers that appear in the text, quoted strings verbatim, and decision, reason, freeze and stop equal to a deterministic parse of the fixed outcome words. Failures get one repair attempt, then the deterministic parser is used. Without a key, the deterministic parser handles the desk's published phrasing conventions. It does not understand arbitrary English.
 
-## Technology
-
-- Node.js 24+
-- Express 5
-- JavaScript (ES modules)
-- Node.js built-in test runner
-- Optional LLM-assisted rule compilation, guarded by deterministic verification
-
-## Official requirements
-
-The official Problem Statement, Rule Language and Night 0 fixture are the source of truth. Implementation must cover all nine scoring categories:
-
-| Category | Marks |
-|---|---:|
-| Facts & Features | 18 |
-| Rule Engine | 14 |
-| Concurrency | 12 |
-| Out-of-order Handling | 12 |
-| Consequences | 12 |
-| Ledger | 10 |
-| Idempotency | 9 |
-| Validation | 7 |
-| Isolation | 6 |
-| **Total** | **100** |
-
-## Planned API
-
-- `GET /health`
-- `POST /decide`
-
-The endpoints will be considered complete only when their behavior matches the official contract and replay tests.
-
-## Repository structure
-
-- `src/` — API, validation, session sequencing, ledger, facts, rules and compiler
-- `test/` — unit, replay, concurrency, metamorphic and load tests
-- `nights/` — official and locally generated scenario fixtures
-- `docs/` — architecture, API contract and test plan
-
-## Local setup
-
-Requires Node.js 24 or later.
-
+## Setup
+Requires Node.js 24+.
 ```bash
 npm install
-cp .env.example .env
-npm run dev
+npm test             # full suite
+npm start            # PORT defaults to 3000
+node test/live-replay.js https://<base-url> nights/night0.json 10   # replay against a deployed URL
 ```
+Environment variables (see `.env.example`; never commit real values):
 
-Never put real API keys in Git. The `.env` file is ignored; only variable names and safe placeholders belong in `.env.example`.
+| Variable | Purpose |
+|---|---|
+| `PORT` | HTTP port (Railway sets it) |
+| `LLM_PROVIDER` | `anthropic` (default) or `openai`, optional |
+| `LLM_API_KEY` | Enables LLM compilation, optional |
+| `LLM_MODEL` | Model id, optional (defaults: `claude-haiku-5-5` / `gpt-4o-mini`) |
+| `COMPILER_TIMEOUT_MS` | LLM compile budget per ruleset, default 6500 |
 
-## Quality gates
+## Deployment (Railway)
+`Dockerfile` + `railway.json` (healthcheck `/health`). **Run exactly one replica**, because all state is in memory and a second replica would split nights. Keep the instance always-on. A restart loses all live nights, so turn auto-deploy off after the final deploy and don't redeploy during the evaluation window.
 
-1. Exact Night 0 replay.
-2. Tests for every documented validation error and rule operator.
-3. Correct sequencing, duplicate handling and session isolation.
-4. Ledger and Taka consequence invariants.
-5. Metamorphic and concurrent request tests.
-6. Live deployment smoke tests and required uptime verification.
+## Tests (actually run: `npm test`)
+20 tests: Night 0 exact replay; every 400/409/422 code; out-of-order, gap timeout, stale and duplicate handling (also in flight); ledger holds, verdicts, INTERNAL, freeze, capacity; 30-way concurrency; isolation; operator matrix; feature window edges; facts shape; 5 metamorphic shuffled-and-duplicated nights. A local HTTP replay of 20 parallel Night 0 copies matched every field (p99 66 ms).
 
-## Important
+## Known limitations
+- **Q1:** how several matched rules combine is not stated in the text we could extract. `engine.combine()` assumes strictest decision wins, with reasons of all matched rules in order. It is isolated in one function.
+- The deterministic parser covers the tested phrasings. Hidden rulesets with new wording are compiled best-effort; set `LLM_API_KEY` for better coverage.
+- Not every `f.*` keyword has its own unit test yet.
 
-No extra fraud heuristics or ML-based transaction decisions may be added unless the official specification explicitly requires them. Unresolved specification details must be verified, not guessed.
+## Credits and tools
+- Express 5 (MIT), Node.js built-in test runner.
+- AI coding assistant: **Claude Code (Anthropic)** was used to help write this code, and the team reviewed it.
+- Optional runtime LLM for rule translation: Anthropic Messages API or OpenAI Chat Completions, only when a key is configured.
