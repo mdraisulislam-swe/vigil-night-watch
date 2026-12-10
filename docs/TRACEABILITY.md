@@ -24,7 +24,7 @@ Spec references: PS = Problem Statement, RL = Rule Language. Status reflects tes
 | Operators, strict types, missing → false, NFC contains_any | RL §1.3–1.4 | engine.js | core: operators | ✅ |
 | Priority asc, id codepoint tie-break, disabled skipped, stop | RL §1.2 | engine.js | core: operators; Night 0 | ✅ |
 | **Combining several matched rules** | not found in extracted text | engine.js `combine()` | — | ⚠️ **assumption (Q1)** |
-| Built-in facts and every `f.*` keyword | RL §1.5–1.6, §2 | keywords.js, features.js | core: feature windows, facts | ✅ partial (not every keyword has its own test) |
+| Built-in facts and every `f.*` keyword | RL §1.5–1.6, §2 | keywords.js, features.js | core: feature windows, facts | ✅ (test/keywords.test.js, every keyword) |
 | facts = table facts of enabled rules, null if missing, no event.* | PS §8.2 | engine.js | core: facts; Night 0 | ✅ |
 | English → compiled rule | RL §1, §1.7 | compile.js (LLM, optional), parser.js (deterministic) | Night 0 + core rule texts | ✅ for tested phrasings only |
 | Deterministic verification of compiled rules | — (our safeguard) | verify.js | used on every compile | ✅ |

@@ -51,12 +51,12 @@ Environment variables (see `.env.example`; never commit real values):
 `Dockerfile` + `railway.json` (healthcheck `/health`). **Run exactly one replica**, because all state is in memory and a second replica would split nights. Keep the instance always-on. A restart loses all live nights, so turn auto-deploy off after the final deploy and don't redeploy during the evaluation window.
 
 ## Tests (actually run: `npm test`)
-20 tests: Night 0 exact replay; every 400/409/422 code; out-of-order, gap timeout, stale and duplicate handling (also in flight); ledger holds, verdicts, INTERNAL, freeze, capacity; 30-way concurrency; isolation; operator matrix; feature window edges; facts shape; 5 metamorphic shuffled-and-duplicated nights. A local HTTP replay of 20 parallel Night 0 copies matched every field (p99 66 ms).
+72 tests: one hand-computed check for every f.* keyword and built-in fact; Night 0 exact replay; every 400/409/422 code; out-of-order, gap timeout, stale and duplicate handling (also in flight); ledger holds, verdicts, INTERNAL, freeze, capacity; 30-way concurrency; isolation; operator matrix; feature window edges; facts shape; 5 metamorphic shuffled-and-duplicated nights. A local HTTP replay of 20 parallel Night 0 copies matched every field (p99 66 ms).
 
 ## Known limitations
 - **Q1:** how several matched rules combine is not stated in the text we could extract. `engine.combine()` assumes strictest decision wins, with reasons of all matched rules in order. It is isolated in one function.
 - The deterministic parser covers the tested phrasings. Hidden rulesets with new wording are compiled best-effort; set `LLM_API_KEY` for better coverage.
-- Not every `f.*` keyword has its own unit test yet.
+- Feature expectations are hand-computed from the keyword table (no official per-keyword answers exist).
 
 ## Credits and tools
 - Express 5 (MIT), Node.js built-in test runner.
